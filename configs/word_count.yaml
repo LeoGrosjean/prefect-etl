@@ -1,0 +1,16 @@
+pipeline_name: word_count_pipeline
+extra_prefect_tags: [demo, local]
+
+extractor:
+  type: TextFileExtractor
+  path: data/sample.txt
+
+transformers:
+  - type: WordCountTransformer
+    top_n: 5
+    lowercase: true
+
+loader:
+  type: JsonFileLoader
+  output_path: output/word_count.json
+  indent: 2

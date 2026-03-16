@@ -1,0 +1,30 @@
+[project]
+name = "prefect-etl"
+version = "0.1.0"
+description = "Add your description here"
+requires-python = ">=3.12"
+dependencies = [
+    "boto3>=1.40.61",
+    "botocore>=1.40.61",
+    "prefect>=3.6.22",
+    "prefect-aws>=0.5.13",
+    "prefect-docker>=0.7.1",
+    "pydantic>=2.12.5",
+    "pyyaml>=6.0.3",
+]
+
+[dependency-groups]
+dev = [
+    "moto[all]>=5.1.18",
+    "pytest>=9.0.2",
+    "ruff>=0.15.6",
+]
+phoenix = [
+    "aioboto3>=15.5.0",
+    "arize-phoenix>=13.15.0",
+    "opentelemetry-exporter-otlp>=1.40.0",
+    "opentelemetry-sdk>=1.40.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

@@ -1,0 +1,43 @@
+# AWS summarise pipeline: S3 → Bedrock → DynamoDB
+#
+# Required IAM permissions:
+#   s3:GetObject                  on the source bucket/key
+#   bedrock-runtime:InvokeModel   on the target model ARN
+#   bedrock:GetFoundationModel    used by preflight() to validate the model ID
+#   dynamodb:PutItem              on the target table
+#   dynamodb:DescribeTable        used by preflight() to check table status
+#
+# aws_credentials_block options:
+#   set to a Prefect block name  → credentials from Prefect server (recommended for prod)
+#   omit or set to null          → boto3 default chain (env vars, ~/.aws, instance role)
+#
+# Register a block once:
+#   from prefect_aws import AwsCredentials
+#   AwsCredentials(
+#       assume_role_arn="arn:aws:iam::123456789012:role/etl-role",
+#       region_name="us-east-1",
+#   ).save("prod-aws-creds")
+
+pipeline_name: aws_summarise_pipeline
+extra_prefect_tags: [aws, bedrock, production]
+
+extractor:
+  type: S3Extractor
+  bucket: my-input-bucket
+  key: documents/input.txt
+  region: us-east-1
+  aws_credentials_block: dev-aws-creds   # remove to use env/instance role
+
+transformers:
+  - type: BedrockTransformer
+    model_id: anthropic.claude-3-haiku-20240307-v1:0
+    region: us-east-1
+    system_prompt: "Summarise the following document in 3 bullet points."
+    max_tokens: 512
+    aws_credentials_block: dev-aws-creds
+
+loader:
+  type: DynamoDBLoader
+  table_name: my-summaries-table
+  region: us-east-1
+  aws_credentials_block: dev-aws-creds

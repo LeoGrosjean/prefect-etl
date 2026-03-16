@@ -1,0 +1,206 @@
+version: '3'
+
+vars:
+  PREFECT_API: 127.0.0.1
+  PREFECT_API_URL: http://{{.PREFECT_API}}:4200/api
+  PREFECT_HOME: .prefect
+  WORD_COUNT_YAML: configs/word_count.yaml
+  AWS_PIPELINE_YAML: configs/aws_pipeline.yaml
+
+env:
+  PREFECT_API_URL: "{{.PREFECT_API_URL}}"
+  PREFECT_HOME: "{{.PREFECT_HOME}}"
+  PREFECT_SERVER_UI_SHOW_PROMOTIONAL_CONTENT: false
+  PREFECT_SERVER_API_AUTH_STRING: "admin:password"
+  PREFECT_API_AUTH_STRING: "admin:password"
+
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://localhost:4317
+
+tasks:
+  default:
+    desc: List all available tasks
+    cmds:
+      - task --list-all
+  # ── setup ──────────────────────────────────────────────────────────────────
+
+  install:
+    desc: Install all dependencies (including dev/test)
+    cmds:
+      - uv sync --all-groups
+
+  # ── prefect server ─────────────────────────────────────────────────────────
+
+  server:
+    desc: Start a local Prefect server (blocking — run in a separate terminal)
+    cmds:
+      - uv run prefect server start
+
+  server:bg:
+    desc: Start a local Prefect server in the background (writes log to .prefect/server.log)
+    cmds:
+      - mkdir -p .prefect
+      - uv run prefect server start > .prefect/server.log 2>&1 &
+      - echo "Prefect server starting — tailing log (ctrl+c to stop tailing, server keeps running)"
+      - sleep 3
+      - tail -f .prefect/server.log
+
+  server:stop:
+    desc: Stop the background Prefect server
+    cmds:
+      - pkill -f "prefect server start" && echo "Server stopped" || echo "Server was not running"
+
+  server:open:
+    desc: Open the Prefect UI in the browser
+    cmds:
+      - open http://{{.PREFECT_API}}:4200
+
+  server:status:
+    desc: Check whether the local Prefect server is reachable
+    cmds:
+      - curl -sf {{.PREFECT_API_URL}}/health | python3 -m json.tool || echo "Server not reachable"
+      -
+  # ── blocks & variables (run once per environment) ──────────────────────────
+
+  server:register-blocks:
+    desc: Register prefect-aws block types with the server (required once after install)
+    cmds:
+      - prefect block register -m prefect_aws
+
+  server:variables:
+    desc: Set non-sensitive Prefect Variables (region, block name reference)
+    cmds:
+      - prefect variable set aws_credentials_block dev-aws-creds
+      - prefect variable set aws_region eu-west-3
+      - echo "Variables set."
+
+  # TODO dig server:variables usage with server:aws-creds-profile
+
+  server:aws-creds-profile:
+    desc: Create an AwsCredentials block from a named ~/.aws/credentials profile
+    vars:
+      PROFILE: '{{.PROFILE | default "default"}}'
+    cmds:
+      - |
+        uv run python -c "
+        from prefect_aws import AwsCredentials
+        AwsCredentials(
+            profile_name='{{.PROFILE}}',
+            region_name='eu-west-3',
+        ).save('{{.PROFILE}}-creds', overwrite=True)
+        print('Block saved: {{.PROFILE}}-creds')
+        "
+
+  server:setup:
+    desc: Full first-time setup — register blocks, set variables, create secrets
+    cmds:
+      - task: server:register-blocks
+      - task: server:variables
+      - task: server:secrets
+      - echo "Setup complete. Run 'task flow:aws' to test the AWS pipeline."
+  # ── worker ──────────────────────────────────────────────────────────────────
+  worker:dummy:
+    desc: create dummy worker docker
+    cmds:
+      - prefect worker start --pool "docling"
+
+  # ── flows ──────────────────────────────────────────────────────────────────
+  flow:
+      desc: Run any pipeline flow (task flow FLOW="<path/to/config>")
+      requires:
+        vars: [FILE]
+      cmds:
+        - uv run python -m flows.flow {{.FILE}}
+
+  flow:word-count:
+    desc: Run the word-count pipeline (local files, no AWS needed)
+    cmds:
+      - uv run python -m flows.flow {{.WORD_COUNT_YAML}}
+
+  flow:aws:
+    desc: Run the AWS pipeline (requires real AWS credentials + resources)
+    cmds:
+      - uv run python -m flows.flow configs/aws_pipeline.yaml
+  # ── flows ──────────────────────────────────────────────────────────────────
+  api:test:
+    desc: test api
+    cmds:
+      - uv run prefect flow-run ls
+  # ── tests ──────────────────────────────────────────────────────────────────
+
+  test:
+    desc: Run all tests
+    cmds:
+      - uv run pytest -v
+
+  test:watch:
+    desc: Run tests in watch mode (re-runs on file change)
+    cmds:
+      - uv run pytest -v --tb=short -f
+
+  test:cov:
+    desc: Run tests with coverage report
+    cmds:
+      - uv run pytest --cov=. --cov-report=term-missing --cov-omit="tests/*"
+
+  # ── phoenix observability ──────────────────────────────────────────────────
+
+  phoenix:
+    desc: Start Phoenix observability UI (blocking — run in separate terminal)
+    cmds:
+      - uv run phoenix serve
+
+  phoenix:bg:
+    desc: Start Phoenix in background (writes log to .phoenix/server.log)
+    cmds:
+      - mkdir -p .phoenix
+      - uv run phoenix serve > .phoenix/server.log 2>&1 &
+      - echo "Phoenix starting — tailing log (ctrl+c to stop tailing, server keeps running)"
+      - sleep 3
+      - tail -f .phoenix/server.log
+
+  phoenix:stop:
+    desc: Stop Phoenix
+    cmds:
+      - pkill -f "phoenix serve" && echo "Phoenix stopped" || echo "Phoenix not running"
+
+  phoenix:open:
+    desc: Open Phoenix UI
+    cmds:
+      - open http://localhost:6006
+
+  # ── observability ───────────────────────────────────────────────────────────────────
+
+  observability:start:
+    desc: Start Prefect + Phoenix together
+    cmds:
+      - task: server:bg
+      - task: phoenix:bg
+      - echo "Prefect UI → http://{{.PREFECT_API}}:4200"
+      - echo "Phoenix UI → {{.PHOENIX_URL}}"
+
+  observability:stop:
+    desc: Stop Prefect + Phoenix
+    cmds:
+      - task: server:stop
+      - task: phoenix:stop
+  # ── docs ───────────────────────────────────────────────────────────────────
+
+  docs:
+    desc: Print the component catalogue to stdout
+    cmds:
+      - |
+        uv run python -c "
+        from base.registry import autodiscover, print_docs
+        autodiscover('extractors', 'transformers', 'loaders')
+        print_docs()
+        "
+
+  # ── utils ──────────────────────────────────────────────────────────────────
+
+  clean:
+    desc: Remove output files and Prefect local state
+    cmds:
+      - rm -rf output/ .prefect/
+      - find . -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+      - find . -name "*.pyc" -delete 2>/dev/null || true
+      - echo "Cleaned."
